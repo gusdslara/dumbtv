@@ -52,12 +52,17 @@ set_guard() {
   local cur
   orig=$(sh_ settings get secure enabled_accessibility_services | tr -d '\r')
   [[ $orig == null ]] && orig=
+  orig_on=$(sh_ settings get secure accessibility_enabled | tr -d '\r')
+  [[ $orig_on == 1 ]] || orig_on=0
   cur=$(printf '%s' "$orig" | tr ':' '\n' | { grep -vxF -e "$GUARD" -e "$PKG/.Guard" -e "$OLD_GUARD" -e '' || true; } | paste -sd: -)
   if [[ -n ${1:-} ]]; then cur=${cur:+$cur:}$1; fi
-  # Clearing first makes the accessibility manager rebind a service whose process died. The
-  # other services live only in $orig meanwhile: if this is cut short, the trap puts them back.
-  trap 'put_secure enabled_accessibility_services "$orig" || true' EXIT
+  # Clearing first makes the accessibility manager rebind a service whose process died, and
+  # an AFTDCT31 on PS7685.4487N bound nothing until accessibility_enabled itself went 0 -> 1
+  # (#209). The other services live only in $orig meanwhile: if this is cut short, the trap
+  # puts them back.
+  trap 'put_secure enabled_accessibility_services "$orig" || true; put_secure accessibility_enabled "$orig_on" || true' EXIT
   trap 'exit 130' INT TERM
+  put_secure accessibility_enabled 0
   put_secure enabled_accessibility_services ""
   sleep 1
   if [[ -n $cur ]]; then
@@ -152,6 +157,9 @@ sh_ appops write-settings >/dev/null 2>&1 || true
 if [[ $dev_sdk -lt 28 ]]; then
   set_guard ""
   sh_ appops set $PKG GET_USAGE_STATS allow
+  # The Keeper's first start at cold boot has no Home task to move to front yet, so it
+  # launches through an alarm; min_futurity=0 keeps that alarm from the 5 s clamp.
+  set_futurity on
   start_home $PKG/.Home
   sleep 3
   if ! grep -q 'isForeground=true' <<<"$(sh_ dumpsys activity services $PKG 2>/dev/null)"; then
@@ -187,10 +195,11 @@ sleep 2
 source ../scripts/accessibility.sh
 user=$(sh_ am get-current-user | tr -d '\r')
 bound=0
-# A Hisense AFTHA001 left the first enable unbound, and a second run bound it at once (PR #193),
-# so the service is switched off and on once more before this gives up.
-for attempt in 1 2; do
-  [[ $attempt == 2 ]] && { echo "the HOME guard is not bound yet; switching it off and on again"; set_guard $GUARD; }
+# A Hisense AFTHA001 left the first enable unbound, and a second run bound it at once (PR #193);
+# an Insignia AFTDCT31 with parental controls on needed a third (PR #224). So the service is
+# switched off and on twice more before this gives up.
+for attempt in 1 2 3; do
+  [[ $attempt -gt 1 ]] && { echo "the HOME guard is not bound yet; switching it off and on again"; set_guard $GUARD; }
   for _ in $(seq 1 15); do
     if sh_ dumpsys accessibility | guard_bound "${user:-0}"; then bound=1; break; fi
     sleep 1

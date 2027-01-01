@@ -2,6 +2,8 @@ id: fireos-amazon-aftmm
 title: "Amazon Fire TV Stick 4K, 1st gen (AFTMM)"
 contributors:
   - niz-coder
+  - JonnyTech
+  - happyed19
 platform: fireos
 status: tested
 tested_on: "Fire TV Stick 4K 1st gen (mantis), Fire OS 6.7.1.1: debloat, lockdown, DNS filter and the Keeper launcher; verify.sh exited 0; HOME lands on dumbtv in under 0.3 s with a real remote; boot takes ~45–50 s (BOOT_COMPLETED)"
@@ -45,12 +47,15 @@ quirks:
   - "no cmd package install-existing: system apps are only disabled, never uninstalled"
   - "com.amazon.firebat is Prime Video, not an OTA helper"
   - "com.amazon.vizzini re-enables itself at every boot"
+  - "Second unit, NS6711/5908 (issue #207): verify.sh showed the filter with 338507 entries while softwareupdates.amazon.com and arcus-uswest.amazon.com resolved: personalDNSfilter had merged its own default lists back into the config. dnsfilter.sh keeps its download list empty since then, and verify.sh fails on a filter downloading lists of its own; run dnsfilter.sh -y again on a unit set up before. dumbtv home's Keeper, 43 disabled packages, settings and data saver all passed"
   - "ps is the old toolbox one: ps -A -o NAME fails with bad pid '-A'"
   - "no RUN_ANY_IN_BACKGROUND app-op; RUN_IN_BACKGROUND ignore blocks background starts only"
   - "always_on_vpn_app is dropped at boot; the DNS filter starts from its own boot receiver once it has been opened"
   - "settings put secure enabled_accessibility_services is silently ignored; content insert stores it, Fire OS still refuses to bind"
   - "Keeper must match the home activity class, not just com.amazon.tv.launcher: MainSettingsActivity lives in the same package"
   - "SYSTEM_DNS=1 optionally adds android to androidAppWhiteList so the system can sync NTP past the filter VPN; apps and OTA stay filtered"
+  - "Third unit, NS6711: after losing power the clock came back 3.5 days behind and stayed there. Fire OS 6 sets it from Amazon's TimeService (ftv-smp.ntp-fireos.com, then kindle-time.amazon.com) and ignores settings global ntp_server; both queries fail through the filter until SYSTEM_DNS=1, after which the clock synced about 8 s after boot. verify.sh still exits 0 with it on"
+  - "With the clock days behind, Plex (2026.23.1) crashed when Live TV opened its guide: RenderThread SIGABRT, GL errors! BakedOpRenderer.cpp:67. It played normally once the clock was right"
 known_limits:
   - "no bootloader unlock on 6.2.8.0 and later (eFuse), no /system writes (dm-verity)"
   - "protected packages can only be starved, not disabled"

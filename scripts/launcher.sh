@@ -18,7 +18,7 @@ fi
 PKG=tv.dumbtv.home
 
 step "plan"
-note "install dumbtv home: open source, 116 KB, no internet permission, no ad ID"
+note "install dumbtv home: open source, about 180 KB, no internet permission, no ad ID"
 # This fork's launcher (Portuguese, built-in screensaver) is not in the upstream release, so it
 # is built from source by default. LAUNCHER_FROM=release installs the upstream APK instead.
 INSTALL_FLAGS=(--build)
@@ -33,7 +33,7 @@ if [[ $SDK -lt 28 ]]; then
 else
   note "take over HOME: accessibility service + alarm min_futurity=0"
 fi
-note "Amazon's launcher stays installed: hold HOME for Fire OS's menu, or Options > Open Amazon's home screen"
+note "Amazon's launcher stays installed: hold HOME for Fire OS's menu, or Options > Preferences > Open Amazon home screen"
 if [[ $DRY_RUN == 1 ]]; then
   note "[dry-run] ADB=$ADB ADB_SERIAL=$SERIAL launcher/install.sh ${INSTALL_FLAGS[*]+"${INSTALL_FLAGS[*]}"}"
   exit 0

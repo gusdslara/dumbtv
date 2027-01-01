@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tests._fast import fast_path
+
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = "tv.dumbtv.home/tv.dumbtv.home.Guard"
 
@@ -24,7 +26,7 @@ class LauncherUndoTest(unittest.TestCase):
             log = tmp / "commands.log"
             log.touch()
             env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_tv.py"), ADB_SERIAL="test-tv",
-                       FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log))
+                       FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log), PATH=fast_path())
             result = subprocess.run(["bash", str(ROOT / "launcher" / "install.sh"), "--undo"],
                                     env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -47,6 +49,18 @@ class LauncherUndoTest(unittest.TestCase):
         self.assertIn("dumpsys deviceidle whitelist -tv.dumbtv.home", commands)
         self.assertIn("appops set tv.dumbtv.home AUTO_START default", commands)
         self.assertNotIn(GUARD, settings.get("secure/enabled_accessibility_services", ""))
+
+    def test_accessibility_goes_off_before_the_list_changes_and_on_after(self):
+        other = "com.example.reader/com.example.reader.Service"
+        commands, settings = self.undo({"secure/enabled_accessibility_services": f"{other}:{GUARD}",
+                                        "secure/accessibility_enabled": "1"})
+        puts = [c for c in commands if c.startswith("settings put secure ")]
+        self.assertEqual(puts, ["settings put secure accessibility_enabled 0",
+                                'settings put secure enabled_accessibility_services ""',
+                                f"settings put secure enabled_accessibility_services {other}",
+                                "settings put secure accessibility_enabled 1"])
+        self.assertEqual(settings["secure/enabled_accessibility_services"], other)
+        self.assertEqual(settings["secure/accessibility_enabled"], "1")
 
     def test_other_accessibility_services_are_kept(self):
         _, settings = self.undo({"secure/enabled_accessibility_services": f"example.reader/.Service:{GUARD}"})

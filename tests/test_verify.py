@@ -7,6 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests._fast import FakeAdbServer, fast_path
+from tests.fake_verify_adb import handle as fake_verify_handle
+
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = 'Service[label=dumbtv home button, feedbackType[FEEDBACK_GENERIC]]'
 # The launcher release this repo ships. The launcher on a TV can be older: up to
@@ -15,7 +18,7 @@ RELEASE = re.search(r'^VERSION=(\S+)', (ROOT / 'launcher/version.env').read_text
 
 
 class VerifyTests(unittest.TestCase):
-    BLOCKED = ['softwareupdates.amazon.com', 'arcus-uswest.amazon.com',
+    BLOCKED = ['softwareupdates.amazon.com', 'arcus.amazon.com',
                'unagi-zaz.amazon.com', 'unagi-na.amazon.com']
     ALLOWED = ['www.youtube.com', 'i.ytimg.com',
                'appstore-tv-prod-na.amazon.com', 'm.media-amazon.com']
@@ -70,19 +73,20 @@ class VerifyTests(unittest.TestCase):
                 'ip addr show': {'out': '18: tun0: <POINTOPOINT,UP,LOWER_UP> mtu 1280'},
                 'settings get secure always_on_vpn_app': {'out': 'null'},
                 'grep -c . /sdcard/Android/data/dnsfilter.android/files/PersonalDNSFilter/FILTERHOSTS.TXT 2>/dev/null': {'out': '415'},
+                'cat /sdcard/Android/data/dnsfilter.android/files/PersonalDNSFilter/dnsfilter.conf 2>/dev/null':
+                    {'out': 'filterAutoUpdateURL = \r\nfilterAutoUpdateURL_switchs = true; true\r\npreviousAutoUpdateURL = \r'},
             })
         replies.update(extra or {})
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            data, log = tmp / 'responses.json', tmp / 'calls.jsonl'
-            data.write_text(json.dumps(replies))
-            env = dict(os.environ, ADB=str(ROOT / 'tests/fake_verify_adb.py'),
-                       SERIAL='test-tv', CONF=str(tmp / 'absent.conf'),
-                       DNSFILTER=dnsfilter, LAUNCHER=launcher, KEEP_APPS=keep, FAKE_ADB_LOG=str(log),
-                       FAKE_ADB_RESPONSES=str(data))
-            result = subprocess.run(['bash', str(ROOT / 'scripts/verify.sh')],
-                                    env=env, text=True, capture_output=True)
-            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            calls = []
+            with FakeAdbServer(tmp, lambda a: fake_verify_handle(a, replies, calls)) as adb:
+                env = dict(os.environ, ADB=adb,
+                           SERIAL='test-tv', CONF=str(tmp / 'absent.conf'),
+                           DNSFILTER=dnsfilter, LAUNCHER=launcher, KEEP_APPS=keep,
+                           PATH=fast_path())
+                result = subprocess.run(['bash', str(ROOT / 'scripts/verify.sh')],
+                                        env=env, text=True, capture_output=True)
         self.assertNotIn('unexpected command', result.stdout + result.stderr)
         # The fake refuses any command it has no reply for, so nothing else reaches a TV.
         return result, calls
@@ -289,6 +293,18 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('ok         alarm', result.stdout)
 
+    def test_fire_os_6_keeper_first_start_needs_min_futurity(self):
+        # SDK 25: the Keeper's cold-boot first start launches through an alarm, so
+        # the check reports it instead of skipping; missing stays a warning.
+        keeper = {'dumpsys activity services tv.dumbtv.home': {'out': 'isForeground=true'}}
+        result, _ = self.run_verify('', sdk='25', alarms='min_futurity=0', extra=keeper)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('ok         alarm', result.stdout)
+        result, _ = self.run_verify('', sdk='25', alarms='other=1', extra=keeper)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('warn       alarm', result.stdout)
+        self.assertIn('missing min_futurity=0', result.stdout)
+
     def test_a_futurity_that_only_starts_with_zero_is_not_zero(self):
         result, _ = self.run_verify(self.modern(LABEL), sdk='30', alarms='min_futurity=05000')
         self.assertEqual(result.returncode, 1)
@@ -336,6 +352,30 @@ class VerifyTests(unittest.TestCase):
         result, _ = self.run_verify(self.modern(LABEL), dnsfilter='1', extra=resolving)
         self.assertEqual(result.returncode, 1)
         self.assertIn('NOT BLOCKED', result.stdout)
+
+    def test_the_apps_own_lists_are_not_dumbtvs(self):
+        # A config merged with the app's defaults downloads its ad lists over the pushed one,
+        # and those miss Amazon's update and telemetry servers (#207).
+        conf = ('filterAutoUpdateURL = https://a.example/hosts; https://b.example/hosts?x=1&y=2; '
+                'https://c.example/hosts\r\nfilterAutoUpdateURL_switchs = true; false; true\r')
+        result, _ = self.run_verify(self.modern(LABEL), dnsfilter='1', extra={
+            'cat /sdcard/Android/data/dnsfilter.android/files/PersonalDNSFilter/dnsfilter.conf 2>/dev/null':
+                {'out': conf},
+            'grep -c . /sdcard/Android/data/dnsfilter.android/files/PersonalDNSFilter/FILTERHOSTS.TXT 2>/dev/null':
+                {'out': '338507'},
+        })
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("338507 entries from 2 list(s) personalDNSfilter downloads itself, not dumbtv's", result.stdout)
+
+    def test_dumbtvs_list_loaded_from_media_passes(self):
+        conf = ('filterAutoUpdateURL = file:///storage/emulated/0/Android/media/dnsfilter.android/'
+                'dumbtv-blocklist-1793704950.txt\r\nfilterAutoUpdateURL_switchs = true\r')
+        result, _ = self.run_verify(self.modern(LABEL), dnsfilter='1', extra={
+            'cat /sdcard/Android/data/dnsfilter.android/files/PersonalDNSFilter/dnsfilter.conf 2>/dev/null':
+                {'out': conf},
+        })
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('415 entries', result.stdout)
 
     def test_another_vpns_tunnel_is_not_the_filter(self):
         # The owner's Surfshark tunnel was reported as personalDNSfilter before.

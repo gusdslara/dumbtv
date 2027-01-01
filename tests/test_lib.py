@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tests._fast import fast_path
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,7 +72,7 @@ class RebootWaitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_reboot_adb.sh"), ADB_SERIAL="test-tv",
                        STATE=tmp, REFUSALS=str(refusals), BOOT_SECONDS="0", BOOT_POLL_SECONDS="0",
-                       PM_WRITE_SECONDS="0")
+                       PM_WRITE_SECONDS="0", PATH=fast_path())
             return subprocess.run(
                 ["bash", "-c", 'set -uo pipefail; source "$1"; reboot_wait && echo BOOTED',
                  "bash", str(ROOT / "scripts" / "lib.sh")],
@@ -248,6 +250,15 @@ class SupportedFireOsTest(unittest.TestCase):
             result = lib('[[ $(dev1 getprop ro.product.manufacturer) == Amazon ]] && echo exact',
                          {"ADB": str(adb), "ADB_SERIAL": "test-tv"})
         self.assertEqual(result.stdout.strip(), "exact", result.stderr)
+
+
+class CleanupListTest(unittest.TestCase):
+    def test_developer_dataservice_follows_launcher_choice(self):
+        with_home = lib("cleanup_list", {"SDK": "28", "LAUNCHER": "1", "ALEXA": "1"}).stdout.split()
+        amazon_home = lib("cleanup_list", {"SDK": "28", "LAUNCHER": "0", "ALEXA": "1"}).stdout.split()
+        self.assertIn("com.amazon.tv.developer.dataservice", with_home)
+        self.assertNotIn("com.amazon.tv.developer.dataservice", amazon_home)
+        self.assertIn("com.amazon.ceviche", amazon_home)
 
 
 if __name__ == "__main__":

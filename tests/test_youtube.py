@@ -15,6 +15,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tests._fast import fast_path
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "scripts" / "youtube.sh").read_text()
 PINNED = re.search(r"^APK_SHA256=([0-9a-f]{64})$", SCRIPT, re.M).group(1)
@@ -33,7 +35,8 @@ echo "{PINNED}  $1"
 
 
 class YouTubeTest(unittest.TestCase):
-    def run_script(self, *flags, sdk=28, conf=None, crlf=False, launcher=True, youtube=True):
+    def run_script(self, *flags, sdk=28, conf=None, crlf=False, launcher=True, youtube=True,
+                   **tv):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         tmp = Path(holder.name)
@@ -55,13 +58,14 @@ class YouTubeTest(unittest.TestCase):
             "installs": {"package": SMARTTUBE, "versionCode": VERSION},
             "files": {} if conf is None else {HOME_CONF: conf},
             "pushed": str(tmp / "pushed"),
+            **tv,
         }))
         log = tmp / "commands.log"
         log.touch()
         (tmp / "dumbtv.conf").write_text("YOUTUBE=1\n")
         env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_tv.py"), ADB_SERIAL="test-tv",
                    FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log), CONF=str(tmp / "dumbtv.conf"),
-                   REPORT=str(tmp / "report"), PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+                   REPORT=str(tmp / "report"), PATH=fast_path(bin_dir))
         env.pop("YOUTUBE", None)
         result = subprocess.run(["bash", str(ROOT / "scripts" / "youtube.sh"), "-y", *flags],
                                 env=env, capture_output=True, text=True, timeout=120)
@@ -109,6 +113,20 @@ class YouTubeTest(unittest.TestCase):
         self.assertFalse(any("Android/data" in c for c in commands), commands)
         self.assertIn("end of the apps row", result.stderr)
         self.assertNotIn("no home.conf yet", result.stderr)
+
+    def test_the_launch_check_does_not_depend_on_monkey(self):
+        # AFTMM and AFTKRT: monkey stops at SYS_KEYS and injects nothing (#241).
+        result, commands, _, _ = self.run_script(monkey_refused=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("SmartTube launches", result.stderr)
+        self.assertNotIn("could not launch", result.stderr)
+        self.assertFalse(any(c.startswith("monkey") for c in commands), commands)
+
+    def test_a_smarttube_without_a_tv_activity_is_reported(self):
+        result, _, _, _ = self.run_script(no_tv_activity=[SMARTTUBE])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("could not launch SmartTube: Error: Activity not started", result.stderr)
+        self.assertNotIn("SmartTube launches", result.stderr)
 
     def test_dry_run_changes_nothing(self):
         result, commands, packages, pushed = self.run_script("--dry-run")

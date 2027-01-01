@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.media.AudioManager;
@@ -13,6 +16,7 @@ import android.media.tv.TvView;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -41,6 +45,24 @@ public final class Input extends Activity {
     private static final long NAME_MS = 2500, SIGNAL_MS = 6000;
     private static final int FAILED = R.string.input_failed, NO_SIGNAL = R.string.input_no_signal;
     private static final String AMAZON_LIVE_TV = "com.amazon.tv.livetv";
+
+    /**
+     * The Keeper (Fire OS 6) brings this task forward with moveTaskToFront, which restores
+     * whatever was on top rather than relaunching Home. Without this, HOME pressed while this
+     * screen is paused in the background (not finished - only BACK finishes it) comes back to
+     * this screen instead of Home. Guard's singleTask relaunch does not have this problem; only
+     * Keeper's fast path does.
+     */
+    private static volatile Input instance;
+    private static volatile long openedAt;
+    /**
+     * Keeper's UsageStats check can fire within one poll of this screen opening - seen on an
+     * Insignia AFTEAMR311 switching to a CEC source that was waking from standby, not just on a
+     * real HOME press. Finishing on that immediate, spurious fire tears down the TvView session
+     * (onStop calls view.reset()) before the source has a chance to settle, over and over, so the
+     * picture never stabilizes. A screen this new is never what HOME actually meant to leave.
+     */
+    private static final long KEEPER_GRACE_MS = 1000;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final AudioManager.OnAudioFocusChangeListener focus = change -> { };
@@ -82,12 +104,69 @@ public final class Input extends Activity {
      * than Amazon's Live TV claims it.
      */
     static Intent intent(Context c, Config cfg, Item it, CharSequence name) {
+        if (Catalog.isLiveTv(it)) return null;
         String mode = cfg.get(Config.SWITCH);
         List<ResolveInfo> apps = c.getPackageManager().queryIntentActivities(it.intent, 0);
         boolean handOver = "tv".equals(mode) ? !apps.isEmpty()
                 : "auto".equals(mode) && apps.size() == 1 && !viewerIsLiveTv(apps.get(0));
+        // A deliberate choice ("tv", not the "auto" fallback) that silently does nothing is worth a
+        // line in logcat: nothing else marks this - see docs/TROUBLESHOOTING.md, "Open inputs with:
+        // The TV's app" still opens the built-in screen.
+        if ("tv".equals(mode) && apps.isEmpty()) {
+            Keeper.note("switch=tv but no app resolves the passthrough URI for " + it.id
+                    + "; using the built-in screen");
+        }
         if (handOver) return null;
-        return new Intent(c, Input.class).putExtra(EXTRA_ID, it.id).putExtra(EXTRA_NAME, name);
+        return open(c, it.id, name);
+    }
+
+    /** Opens input {@code id} on this screen, whatever "Open inputs with" says. */
+    static Intent open(Context c, String id, CharSequence name) {
+        return new Intent(c, Input.class).putExtra(EXTRA_ID, id).putExtra(EXTRA_NAME, name);
+    }
+
+    /**
+     * Home screen, then every TV input. Used in Options as "Show on startup".
+     */
+    static Config.Choice choice(Config cfg, List<Item> inputs) {
+        List<String> values = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        values.add("home");
+        names.add("Home screen");
+        String current = cfg.get(Config.WAKE_INPUT, null);
+        boolean foundCurrent = current == null || "home".equals(current) || "off".equals(current);
+        for (Item in : inputs) {
+            values.add(in.id);
+            names.add(Catalog.label(cfg, in).toString());
+            if (in.id.equals(current)) foundCurrent = true;
+        }
+        if (!foundCurrent) {
+            values.add(current);
+            names.add(cfg.get("name." + current, current));
+        }
+        return new Config.Choice(Config.WAKE_INPUT, "Start on", "home",
+                values.toArray(new String[0]), names.toArray(new String[0]));
+    }
+
+    /**
+     * Inactivity timeout on the home screen before switching to the startup input.
+     * Values in minutes, or "off".
+     */
+    static Config.Choice idleChoice(Config cfg) {
+        String current = cfg.get(Config.IDLE_INPUT, "off");
+        if ("0".equals(current)) current = "off";
+        List<String> values = new ArrayList<>(Arrays.asList(
+                "off", Config.IDLE_INSTANT, "1", "2", "3", "4", "5", "10", "15", "30"));
+        List<String> names = new ArrayList<>(Arrays.asList(
+                "Off", "Instant", "1 minute", "2 minutes", "3 minutes", "4 minutes",
+                "5 minutes", "10 minutes", "15 minutes", "30 minutes"
+        ));
+        if (!values.contains(current) && current.matches("[1-9][0-9]{0,3}")) {
+            values.add(current);
+            names.add(current + " minutes");
+        }
+        return new Config.Choice(Config.IDLE_INPUT, "Switch delay", "off",
+                values.toArray(new String[0]), names.toArray(new String[0]));
     }
 
     /**
@@ -98,9 +177,21 @@ public final class Input extends Activity {
         return app.activityInfo != null && AMAZON_LIVE_TV.equals(app.activityInfo.packageName);
     }
 
+    /**
+     * Finishes this screen if it is still around (paused or stopped, not yet destroyed) and has
+     * been showing for a while - never a screen that only just opened. Called on Keeper's worker
+     * thread, and before its moveTaskToFront, so the task comes forward without it.
+     */
+    static void finishIfOpen() {
+        Input open = instance;
+        if (open != null && SystemClock.elapsedRealtime() - openedAt >= KEEPER_GRACE_MS) open.finish();
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        openedAt = SystemClock.elapsedRealtime();
+        instance = this;
         id = getIntent().getStringExtra(EXTRA_ID);
         // The video is a layer behind this window; a transparent window lets the text over it blend
         // instead of punching black boxes into the picture.
@@ -159,12 +250,21 @@ public final class Input extends Activity {
         super.onStop();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (instance == this) instance = null;
+        super.onDestroy();
+    }
+
     /** BACK leaves; Menu or Info shows the input's name again. Other keys go to the input. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         switch (e.getKeyCode()) {
             case KeyEvent.KEYCODE_BACK:
-                if (e.getAction() == KeyEvent.ACTION_UP) finish();
+                if (e.getAction() == KeyEvent.ACTION_UP) {
+                    Home.stayHome = true;
+                    finish();
+                }
                 return true;
             case KeyEvent.KEYCODE_MENU:
             case KeyEvent.KEYCODE_INFO:

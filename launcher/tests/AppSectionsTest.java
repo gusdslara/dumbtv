@@ -74,6 +74,14 @@ public final class AppSectionsTest {
             ids(catalog, "alpha", "beta", "gamma");
             ids(Catalog.visible(cfg, Catalog.INPUTS, Arrays.asList(c)), "gamma");
             check(Catalog.isApp(Catalog.ALL_APPS) && !Catalog.isApp(Catalog.INPUTS), "tile types");
+            check(Catalog.sampleSize(320, 180, 480, 270) == 1, "standard banner stays full size");
+            check(Catalog.sampleSize(1280, 720, 480, 270) == 2, "720p banner halves to 640x360");
+            check(Catalog.sampleSize(1920, 1080, 480, 270) == 4, "1080p banner quarters to 480x270");
+            check(Catalog.sampleSize(3840, 2160, 480, 270) == 8, "4k banner samples to 480x270");
+            check(Catalog.isWide(320, 180) && Catalog.isWide(1280, 720), "16:9 banners are wide");
+            check(!Catalog.isWide(108, 108) && !Catalog.isWide(512, 512), "square banners center instead of stretching");
+            check(!Catalog.isWide(400, 300), "4:3 art is not wide");
+            check(Catalog.isWide(-1, -1) && !Catalog.isWide(0, 0), "unknown dimensions handled");
             System.out.println("AppSectionsTest passed (default, pin/unpin, full catalog, order, lock)");
         } finally {
             File[] files = dir.listFiles();

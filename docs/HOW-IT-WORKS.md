@@ -88,8 +88,10 @@ Three settings keep the filter in the path:
   own boot start is a second way back, and the only one on Fire OS 6, which forgets
   the always-on setting at boot.
 
-On Fire OS 8 adb cannot write the app's folder, so the list goes to
-`/sdcard/Android/media/` and you select it in the app once.
+On Fire OS 8 adb cannot write the app's folder, so `dnsfilter.sh` tries
+`adb restore` first, then types the settings into personalDNSfilter's own editor
+over adb when the backup service is off, and only falls back to pushing the list
+to `/sdcard/Android/media/` for one manual step if both fail.
 
 ## 5. The home screen
 
@@ -122,8 +124,11 @@ only and reads no screen content.
 **Fire OS 6: a foreground service, `Keeper`.** Fire OS 6.7 refuses third-party
 accessibility services. `Keeper` reads the foreground app from UsageStats and calls
 `moveTaskToFront` when Amazon's home appears. That is not an activity launch, so
-the 5 s delay does not apply. Its usage-access and task-order permissions are
-capped at Android 8.1, so Fire OS 7 and 8 never see them.
+the 5 s delay does not apply to that path. The first start after a cold boot is the
+exception: no dumbtv home task exists yet, so `Keeper` launches it through an alarm
+(`AlarmManager.setExact`). `launcher/install.sh` sets `min_futurity=0` for that too,
+so Android does not hold the alarm back by 5 s. Its usage-access and task-order
+permissions are capped at Android 8.1, so Fire OS 7 and 8 never see them.
 
 **Keeping the filter running: `Filter`.** Android does not restart a VPN whose
 process was killed, so after lmkd kills personalDNSfilter under memory pressure
@@ -142,8 +147,8 @@ Amazon's home on purpose.
 An input tile hands Android's passthrough URI to the TV's own app, unless that app
 is Amazon's Live TV, which claims every input and then shows its settings. In that
 case the launcher shows the input itself with Android's public `TvView`: it asks
-the TV's input service for a session and gives it the screen. Options › Open inputs
-with chooses between the two; **Automatic** is the default.
+the TV's input service for a session and gives it the screen. Options › Inputs › Open
+inputs with chooses between the two; **Automatic** is the default.
 
 ## Not used, and why
 

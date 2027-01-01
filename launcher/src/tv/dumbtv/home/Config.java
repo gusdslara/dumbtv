@@ -38,6 +38,20 @@ final class Config {
     static final String FILE = "home.conf";
     /** Options › Export settings writes this copy into the media folder, for adb pull. */
     static final String EXPORT = "home-export.conf";
+    /**
+     * Input to open right after the TV wakes: an input id, or "home" / unset to stay on Home.
+     */
+    static final String WAKE_INPUT = "wake_input";
+    /**
+     * How long on home with no key pressed before switching to {@link #WAKE_INPUT}, in minutes,
+     * or {@link #IDLE_INSTANT}. "off", unset or 0 disables the idle switch.
+     */
+    static final String IDLE_INPUT = "idle_input";
+    static final String IDLE_INSTANT = "instant";
+    /**
+     * Stops {@code idle_input}: "off", or until an epoch time in ms. Unset or "0" lets it run.
+     */
+    static final String IDLE_PAUSE = "idle_pause";
 
     static final class Choice {
         final String key, title;
@@ -61,7 +75,7 @@ final class Config {
     static final Choice ACCENT = new Choice("accent", "Accent color", "blue",
             new String[] {"white", "blue", "cyan", "green", "amber", "red", "pink", "violet"},
             new String[] {"White", "Blue", "Cyan", "Green", "Amber", "Red", "Pink", "Violet"});
-    static final Choice TILES = new Choice("tiles", "Tile size", "medium",
+    static final Choice TILES = new Choice("tiles", "Size", "medium",
             new String[] {"small", "medium", "large"},
             new String[] {"Small", "Medium", "Large"});
     static final Choice LAYOUT = new Choice("layout", "Layout", "rows",
@@ -74,32 +88,32 @@ final class Config {
     static final Choice POSITION = new Choice("position", "Home position", "top",
             new String[] {"top", "bottom"},
             new String[] {"Top", "Bottom"});
-    static final Choice ORDER = new Choice("order", "App order", "custom",
+    static final Choice ORDER = new Choice("order", "Order", "custom",
             new String[] {"custom", "recent"},
             new String[] {"Your order", "Recently used"});
     static final Choice ALL_APPS = new Choice("all_apps", "All apps section", "off",
             new String[] {"off", "on"},
-            new String[] {"Hidden", "Shown"});
+            new String[] {"Hidden", "Visible"});
     static final Choice LABELS = new Choice("labels", "App names", "focus",
             new String[] {"focus", "always", "never"},
             new String[] {"On focus", "Always", "Never"});
-    static final Choice CLOCK = new Choice("clock", "Clock", "auto",
+    static final Choice CLOCK = new Choice("clock", "Clock format", "auto",
             new String[] {"auto", "24h", "12h"},
-            new String[] {"System", "24-hour", "12-hour"});
+            new String[] {"System default", "24-hour", "12-hour"});
     /** Free memory under the date, for TVs that are short of it. Shows only; frees nothing. */
     static final Choice MEMORY = new Choice("memory", "Memory meter", "off",
             new String[] {"off", "on"},
-            new String[] {"Hidden", "Shown"});
-    static final Choice INPUTS = new Choice("inputs", "Inputs row", "on",
+            new String[] {"Hidden", "Visible"});
+    static final Choice INPUTS = new Choice("inputs", "Inputs section", "on",
             new String[] {"on", "off"},
-            new String[] {"Shown", "Hidden"});
+            new String[] {"Visible", "Hidden"});
     static final Choice SWITCH = new Choice("switch", "Open inputs with", "auto",
             new String[] {"auto", "tv", "home"},
             new String[] {"Automatic", "The TV's app", "dumbtv home"});
     static final Choice BACKGROUND = new Choice("background", "Background", "black",
-            new String[] {"black", "graphite", "midnight", "image", "adaptive", "adaptive-tint"},
-            new String[] {"Black", "Graphite", "Midnight", "Image file", "Adaptive solid", "Adaptive wallpaper tint"});
-    static final Choice DIM = new Choice("dim", "Image dim", "40",
+            new String[] {"black", "graphite", "midnight", "image", "adaptive", "adaptive-tint", "aurora", "video"},
+            new String[] {"Black", "Graphite", "Midnight", "Image file", "Adaptive solid", "Adaptive wallpaper tint", "Aurora", "Video file"});
+    static final Choice DIM = new Choice("dim", "Dim", "40",
             new String[] {"0", "20", "40", "60", "80"},
             new String[] {"0%", "20%", "40%", "60%", "80%"});
 
@@ -115,15 +129,47 @@ final class Config {
             new String[] {"off", "on"},
             new String[] {"Off", "On"});
 
-    static final Choice TILE_STYLE = new Choice("tile_style", "App tile style", "original",
+    static final Choice TILE_STYLE = new Choice("tile_style", "Style", "original",
             new String[] {"original", "afterglow"}, new String[] {"Original", "Afterglow"});
+    /**
+     * What app tiles without a banner and input tiles sit on: the opaque dark card, or the corner
+     * chips' see-through fill, so the background shows through.
+     */
+    static final Choice TILE_FILL = new Choice("tile_fill", "Fill", "solid",
+            new String[] {"clear", "solid"}, new String[] {"See-through", "Solid"});
     /** Options and Settings in the corner: text chips, or icon buttons whose name shows on focus. */
-    static final Choice CHIPS = new Choice("chips", "Chip style", "text",
+    static final Choice CHIPS = new Choice("chips", "Button style", "text",
             new String[] {"text", "icons"}, new String[] {"Text", "Icons"});
     /** The banner of hand-picked titles from {@link Library}; hidden anyway while it has none. */
     static final Choice LIBRARY = new Choice("library", "Library banner", "on",
-            new String[] {"on", "off"}, new String[] {"Shown", "Hidden"});
-    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, POSITION, ORDER, ALL_APPS, LABELS, CLOCK, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK, TILE_STYLE, CHIPS, LIBRARY};
+            new String[] {"on", "off"}, new String[] {"Visible", "Hidden"});
+    /** The Art button next to Options: paintings from art/ in the media folder, see ArtView. */
+    static final Choice ART = new Choice("art", "Art button", "off",
+            new String[] {"off", "on"}, new String[] {"Hidden", "Visible"});
+    static final Choice ART_CLOCK = new Choice("art_clock", "Art mode clock", "off",
+            new String[] {"off", "on", "date"}, new String[] {"Off", "Time", "Time and date"});
+    static final Choice ART_EVERY = new Choice("art_every", "Art mode: new picture every", "auto",
+            new String[] {"auto", "1", "2", "3", "5", "10", "15", "30"},
+            new String[] {"Automatic", "1 min", "2 min", "3 min", "5 min", "10 min", "15 min", "30 min"});
+    static final Choice RESTART = new Choice("restart", "Power menu button", "off",
+            new String[] {"off", "on"}, new String[] {"Hidden", "Shown"});
+    static final Choice KEEP_SCREEN_ON = new Choice("keep_screen_on", "Sleep after", "default",
+            new String[] {"default", "5", "10", "15", "20", "25", "30", "40", "50", "60", "120", "180", "always"},
+            new String[] {"System default", "5 min", "10 min", "15 min", "20 min", "25 min", "30 min", "40 min", "50 min", "1 h", "2 h", "3 h", "Never"});
+    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, POSITION, ORDER, ALL_APPS, LABELS, CLOCK, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK, TILE_STYLE, TILE_FILL, CHIPS, LIBRARY, ART, ART_CLOCK, ART_EVERY, RESTART, KEEP_SCREEN_ON};
+
+    static boolean hours24(String clock, boolean system24h) {
+        return "24h".equals(clock) || "auto".equals(clock) && system24h;
+    }
+
+    static long artEvery(String value, long automaticMs) {
+        try {
+            int minutes = Integer.parseInt(value);
+            return minutes > 0 ? minutes * 60_000L : automaticMs;
+        } catch (NumberFormatException e) {
+            return automaticMs;
+        }
+    }
 
     /** Folder of wallpapers, next to home.conf, that Background › Image file rotates through. */
     static final String WALLPAPERS = "wallpapers";
@@ -134,7 +180,7 @@ final class Config {
     private static final int[] ACCENTS = {
         0xFFFFFFFF, 0xFF3D8BFF, 0xFF2BC4E8, 0xFF34C759, 0xFFFFB340, 0xFFFF5147, 0xFFFF5C9D, 0xFFA07CFF,
     };
-    private static final int[] BACKGROUNDS = {0xFF000000, 0xFF141518, 0xFF0B1220, 0xFF000000, 0xFF141518, 0xFF141518};
+    private static final int[] BACKGROUNDS = {0xFF000000, 0xFF141518, 0xFF0B1220, 0xFF000000, 0xFF141518, 0xFF141518, 0xFF000000, 0xFF000000};
 
     private static Config instance;
 
@@ -404,6 +450,16 @@ final class Config {
             }
         }
         return tagged ? fit : null;
+    }
+
+    /** Background › Video file: background.mp4 next to home.conf, the app's folder first. */
+    static final String VIDEO = "background.mp4";
+
+    File video() {
+        File own = new File(dir, VIDEO);
+        if (own.isFile()) return own;
+        File media = shared == null ? null : new File(shared, VIDEO);
+        return media != null && media.isFile() ? media : null;
     }
 
     List<File> wallpapers() {
