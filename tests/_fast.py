@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import threading
+import time
 
 BIN = str(Path(__file__).resolve().parent / "bin")
 
@@ -61,10 +62,12 @@ class FakeAdbServer:
 
     def __exit__(self, *exc):
         self._stop = True
-        try:
-            with open(self.req, "wb") as f:
-                f.write(b"")
-        except OSError:
-            pass
-        if self._thread:
-            self._thread.join(timeout=2)
+        # A blocking open would wait for ever if the thread left between two calls, so it is
+        # woken without blocking, and again until it is gone.
+        deadline = time.monotonic() + 5
+        while self._thread and self._thread.is_alive() and time.monotonic() < deadline:
+            try:
+                os.close(os.open(self.req, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass  # nobody reading right now
+            self._thread.join(timeout=0.01)

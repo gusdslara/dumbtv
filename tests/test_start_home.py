@@ -20,7 +20,7 @@ SLEEPY_ADB = r'''#!/usr/bin/env bash
 case "$*" in
   *"input keyevent KEYCODE_WAKEUP"*) [[ -f "$IGNORES_WAKE" ]] || touch "$AWAKE"; echo "$*" >> "$LOG" ;;
   *"am start -W -n tv.dumbtv.home/.Home"*) echo "$*" >> "$LOG"
-     while [[ ! -f "$AWAKE" ]]; do sleep 0.2; done; echo "Status: ok" ;;
+     while [[ ! -f "$AWAKE" && -d "${AWAKE%/*}" ]]; do sleep 0.2; done; echo "Status: ok" ;;
   *) exit 92 ;;
 esac
 '''
